@@ -1,0 +1,14 @@
+# Décisions de cadrage
+
+| # | Décision | Justification |
+|---|---|---|
+| D1 | Sujet : détection de fraude bancaire en temps réel | Cas métier clair, étiquettes exploitables. Sujet et données validés par l'enseignante |
+| D2 | Données : Bank Transaction Fraud Detection Dataset (Kaggle, 2026, licence CC0) | 1 000 000 de transactions, 26 colonnes, 2020 à 2024 ; variables de comportement, de lieu, d'appareil et de sécurité utiles à la détection. Données synthétiques : limite à signaler |
+| D3 | Tâche : classification binaire, cible `is_fraud` | Une seule tâche ML ; 5,53 % de fraudes, classe minoritaire |
+| D4 | Événement : une transaction, identifiant `transaction_id`, horodatage `transaction_date` + `transaction_time` | Identifiant unique et horodatage à la minute fournis par la source |
+| D5 | Clé Kafka : `customer_id` | Les transactions d'un même client restent ordonnées dans une partition |
+| D6 | Découpage temporel : entraînement 2020-2022, validation 2023, test 2024 | Pas de mélange aléatoire ; le test n'est utilisé qu'une fois |
+| D7 | Variables exclues : `is_fraud` (cible), `fraud_type` (connu seulement après enquête), identifiants, `city` | `city` ne correspond pas au pays dans 90 % des lignes : colonne générée au hasard par la source |
+| D8 | Évaluation : matrice de confusion, précision, rappel, F1 et PR-AUC de la classe fraude | Classe minoritaire : l'exactitude seule serait trompeuse |
+| D9 | Plateforme : Kafka 3.9.0 (KRaft, 3 partitions), HDFS 3.3.6 (2 DataNodes, réplication 2), Spark 3.5.1 (1 master, 2 workers de 1 cœur et 1 Go) | Exigences de la fiche, sur un seul poste |
+| D10 | Organisation de l'infrastructure : un fichier Compose par brique, réunis par `include` | Chaque membre fait évoluer sa brique sans conflit |
