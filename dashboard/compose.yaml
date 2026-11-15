@@ -1,0 +1,16 @@
+# Tableau de bord Streamlit, relié à PostgreSQL.
+services:
+  dashboard:
+    build: .
+    image: fraudstream/dashboard:1.0
+    container_name: fs-dashboard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-fraudstream}
+      POSTGRES_USER: ${POSTGRES_USER:-fraudstream}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fraudstream}
+    ports:
+      - "8501:8501"

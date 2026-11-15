@@ -18,3 +18,5 @@
 | D14 | Préparation incluse dans le PipelineModel (SQLTransformer, StringIndexer, OneHotEncoder, VectorAssembler) | Le streaming applique exactement la préparation de l'entraînement |
 | D15 | Choix de la technique sur la PR-AUC de validation ; seuil de décision maximisant le F1 sur la validation | Métriques adaptées à une classe minoritaire ; test utilisé une seule fois |
 | D16 | Modèle fraud_v1 : Random Forest (100 arbres, profondeur 8, au moins 20 transactions par feuille), seuil 0,583 | Meilleure PR-AUC de validation après réglage de 8 configurations |
+| D17 | Restitution : PostgreSQL 16 (prédictions, vues alerts et stream_latency, indicateurs kpi_*, model_metrics) ; tableau de bord Streamlit actualisé toutes les 5 s | Base relationnelle simple, requêtes SQL directes depuis le tableau de bord |
+| D18 | Écriture idempotente des prédictions : table de transit puis INSERT … ON CONFLICT DO NOTHING ; job de streaming limité à 1 cœur | Aucun doublon en cas de rejeu ; un worker reste libre pour le batch |
