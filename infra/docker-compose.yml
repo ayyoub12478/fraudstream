@@ -4,3 +4,5 @@ include:
   - kafka/compose.yaml
   - hdfs/compose.yaml
   - spark/compose.yaml
+  - postgres/compose.yaml
+  - ../dashboard/compose.yaml
