@@ -1,0 +1,44 @@
+# Spark 3.5.1 en mode standalone : un master et deux workers de 1 cœur et 1 Go.
+x-spark-worker: &spark-worker
+  image: fraudstream/spark:3.5.1
+  pull_policy: never
+  depends_on:
+    - spark-master
+  environment:
+    SPARK_WORKER_CORES: "1"
+    SPARK_WORKER_MEMORY: 1g
+  volumes:
+    - ../..:/opt/fraudstream:ro
+
+services:
+  spark-master:
+    image: fraudstream/spark:3.5.1
+    build: .
+    container_name: fs-spark-master
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master",
+              "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    ports:
+      - "${SPARK_UI_PORT:-8080}:8080"
+      - "7077:7077"
+      - "4040:4040"
+    volumes:
+      - ../..:/opt/fraudstream:ro
+
+  spark-worker-1:
+    <<: *spark-worker
+    container_name: fs-spark-worker-1
+    hostname: spark-worker-1
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker",
+              "--webui-port", "8081", "spark://spark-master:7077"]
+    ports:
+      - "8081:8081"
+
+  spark-worker-2:
+    <<: *spark-worker
+    container_name: fs-spark-worker-2
+    hostname: spark-worker-2
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker",
+              "--webui-port", "8082", "spark://spark-master:7077"]
+    ports:
+      - "8082:8082"
