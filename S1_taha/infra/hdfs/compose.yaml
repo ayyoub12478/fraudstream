@@ -1,0 +1,43 @@
+# HDFS 3.3.6 : un NameNode et deux DataNodes, chacun avec son propre volume persistant.
+x-hadoop: &hadoop
+  image: apache/hadoop:3.3.6
+  user: root
+  env_file:
+    - ./hadoop.env
+
+services:
+  namenode:
+    <<: *hadoop
+    container_name: fs-namenode
+    hostname: namenode
+    # Le formatage n'a lieu qu'au premier démarrage, quand le volume est vide.
+    command: ["sh", "-c", "[ -f /data/name/current/VERSION ] || hdfs namenode -format -force -nonInteractive; exec hdfs namenode"]
+    ports:
+      - "9870:9870"
+    volumes:
+      - hdfs-namenode:/data/name
+
+  datanode-1:
+    <<: *hadoop
+    container_name: fs-datanode-1
+    hostname: datanode-1
+    command: ["hdfs", "datanode"]
+    depends_on:
+      - namenode
+    volumes:
+      - hdfs-datanode-1:/data/data
+
+  datanode-2:
+    <<: *hadoop
+    container_name: fs-datanode-2
+    hostname: datanode-2
+    command: ["hdfs", "datanode"]
+    depends_on:
+      - namenode
+    volumes:
+      - hdfs-datanode-2:/data/data
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode-1:
+  hdfs-datanode-2:
