@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-pyspark = pytest.importorskip("pyspark")
+pytest.importorskip("pyspark")
 
 
 @pytest.fixture(scope="module")
@@ -14,28 +14,49 @@ def spark():
     session.stop()
 
 
+def events(spark, rows):
+    columns = ["transaction_id", "user_id", "card_id", "event_time", "amount", "merchant_city", "merchant_state",
+               "mcc", "errors", "is_fraud", "ingested_at", "kafka_offset", "kafka_partition"]
+    return spark.createDataFrame(rows, columns)
+
+
 def test_silver_rejects_invalid_rows_and_duplicates(spark):
     from silver import clean
 
-    base = dict(customer_id="C1", event_time=datetime(2024, 1, 1), country="UK", city="Paris",
-                merchant_category="Grocery", transaction_amount=10.0, account_balance=100.0, customer_age=30,
-                credit_score=700, hour_of_day=0, distance_from_home_km=1.0, time_since_last_txn_hrs=1.0,
-                failed_attempts=0, is_fraud=0, ingested_at=datetime(2026, 1, 1), kafka_offset=1, kafka_partition=0)
-    rows = [dict(base, transaction_id="T1"), dict(base, transaction_id="T1", kafka_offset=2),
-            dict(base, transaction_id="T2", transaction_amount=-5.0), dict(base, transaction_id=None)]
-    silver, stats = clean(spark.createDataFrame(rows))
-    assert stats["rejected_missing_or_unparsable"] == 1
-    assert stats["rejected_out_of_range"] == 1
-    assert stats["rejected_duplicates"] == 1
-    assert silver.first()["city_country_mismatch"] == 1
+    t = datetime(2019, 1, 1)
+    rows = [("T1", 0, 0, t, 10.0, "Paris", "France", 5411, None, 0, t, 1, 0),
+            ("T1", 0, 0, t, 10.0, "Paris", "France", 5411, None, 0, t, 2, 0),
+            ("T2", 0, 0, t, 10.0, "Paris", "France", 12, None, 0, t, 3, 0),
+            (None, 0, 0, t, 10.0, "Paris", "France", 5411, None, 0, t, 4, 0)]
+    _, stats = clean(events(spark, rows))
+    assert (stats["rejected_missing_or_unparsable"], stats["rejected_out_of_range"],
+            stats["rejected_duplicates"], stats["accepted_rows"]) == (1, 1, 1, 1)
 
 
-def test_fraud_rate_by_category(spark):
-    from kpis import rate_by
+def test_enrich_sets_channel_and_errors(spark):
+    from silver import enrich
 
-    rows = [("Jewelry", 1, 100.0), ("Jewelry", 0, 50.0), ("Grocery", 0, 10.0)]
-    spark.createDataFrame(rows, ["merchant_category", "is_fraud", "transaction_amount"]).createOrReplaceTempView(
-        "silver")
-    result = {r["merchant_category"]: (r["fraud_rate_pct"], r["fraud_amount"])
-              for r in spark.sql(rate_by("merchant_category")).collect()}
-    assert result == {"Jewelry": (50.0, 100.0), "Grocery": (0.0, 0.0)}
+    t = datetime(2019, 1, 1, 22, 0)
+    rows = [("T1", 0, 0, t, 50.0, "Rome", "Italy", 5411, "Bad PIN", 1, t, 1, 0),
+            ("T2", 0, 0, t, 20.0, "ONLINE", None, 5311, None, 0, t, 2, 0),
+            ("T3", 0, 0, t, 20.0, "La Verne", "CA", 5311, None, 0, t, 3, 0)]
+    users = spark.createDataFrame([(0, "CA")], ["user_id", "home_state"])
+    cards = spark.createDataFrame([(0, 0, 2015, 2010)], ["user_id", "card_id", "pin_year", "account_open_year"])
+    result = {r["transaction_id"]: r for r in enrich(events(spark, rows), users, cards).collect()}
+    assert result["T1"]["channel"] == "magasin, étranger" and result["T1"]["err_bad_pin"] == 1
+    assert result["T2"]["channel"] == "en ligne" and result["T2"]["online"] == 1
+    assert result["T3"]["channel"] == "magasin, état du client" and result["T3"]["out_of_state"] == 0
+
+
+def test_history_features_flag_first_use(spark):
+    from features import history_features
+
+    rows = [("T1", 0, 0, datetime(2019, 1, 1), 10.0, 5411, "CA", 0),
+            ("T2", 0, 0, datetime(2019, 1, 2), 30.0, 5411, "CA", 0),
+            ("T3", 0, 0, datetime(2019, 1, 3), 100.0, 5912, "Italy", 0)]
+    df = spark.createDataFrame(rows, ["transaction_id", "user_id", "card_id", "event_time", "amount", "mcc",
+                                      "merchant_state", "online"])
+    result = {r["transaction_id"]: r for r in history_features(df).collect()}
+    assert result["T2"]["new_mcc"] == 0 and result["T3"]["new_mcc"] == 1
+    assert result["T3"]["new_merchant_state"] == 1
+    assert result["T3"]["amount_ratio"] == pytest.approx(100 / 21)
