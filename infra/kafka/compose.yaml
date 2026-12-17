@@ -40,7 +40,7 @@ services:
     command:
       - >
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists
-        --topic bank-transactions --partitions 3 --replication-factor 1
+        --topic card-transactions --partitions 3 --replication-factor 1
 
 volumes:
   kafka:

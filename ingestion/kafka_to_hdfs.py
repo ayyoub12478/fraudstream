@@ -14,18 +14,15 @@ from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, 
 
 HDFS = "hdfs://namenode:8020/fraudstream"
 
-EVENT_SCHEMA = StructType(
-    [StructField(name, StringType()) for name in (
-        "transaction_id", "customer_id", "event_time", "country", "city", "merchant_category", "payment_method",
-        "device_type")]
-    + [StructField(name, IntegerType()) for name in (
-        "hour_of_day", "is_weekend", "is_night_transaction", "customer_age", "credit_score", "num_prev_transactions",
-        "transaction_freq_monthly", "is_international", "failed_attempts", "pin_changed_recently", "is_fraud")]
-    + [StructField(name, DoubleType()) for name in (
-        "account_age_years", "account_balance", "transaction_amount", "distance_from_home_km",
-        "time_since_last_txn_hrs")]
-    + [StructField("fraud_type", StringType()), StructField("ingested_at", StringType())]
-)
+EVENT_SCHEMA = StructType([
+    StructField("transaction_id", StringType()), StructField("user_id", IntegerType()),
+    StructField("card_id", IntegerType()), StructField("event_time", StringType()),
+    StructField("amount", DoubleType()), StructField("use_chip", StringType()),
+    StructField("merchant_name", StringType()), StructField("merchant_city", StringType()),
+    StructField("merchant_state", StringType()), StructField("zip", StringType()),
+    StructField("mcc", IntegerType()), StructField("errors", StringType()),
+    StructField("is_fraud", IntegerType()), StructField("ingested_at", StringType()),
+])
 
 
 def parse_events(raw):
@@ -41,7 +38,7 @@ def parse_events(raw):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bootstrap", default="kafka:19092")
-    parser.add_argument("--topic", default="bank-transactions")
+    parser.add_argument("--topic", default="card-transactions")
     parser.add_argument("--output", default=f"{HDFS}/bronze/transactions")
     parser.add_argument("--checkpoint", default=f"{HDFS}/checkpoints/bronze")
     parser.add_argument("--once", action="store_true", help="traite les messages disponibles puis s'arrête")
@@ -52,7 +49,7 @@ def main():
            .option("kafka.bootstrap.servers", args.bootstrap)
            .option("subscribe", args.topic)
            .option("startingOffsets", "earliest")
-           .option("maxOffsetsPerTrigger", 250000)
+           .option("maxOffsetsPerTrigger", 600000)
            .load())
     writer = (parse_events(raw).writeStream.format("parquet")
               .option("path", args.output)

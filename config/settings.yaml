@@ -1,23 +1,26 @@
 dataset:
-  name: Bank Transaction Fraud Detection Dataset
-  source: https://www.kaggle.com/datasets/nafiulislam490/bank-transaction-fraud-detection-dataset
-  license: CC0 1.0 (domaine public)
-  file: data/raw/bank_fraud.csv
-  id_column: transaction_id
+  name: Credit Card Transactions (IBM, synthétique)
+  source: https://www.kaggle.com/datasets/ealtman2019/credit-card-transactions
+  license: Apache 2.0
+  transactions: data/raw/transactions.csv
+  users: data/raw/users.csv
+  cards: data/raw/cards.csv
+  years: [2017, 2018, 2019]
   label_column: is_fraud
 
 kafka:
   bootstrap_servers: localhost:9092
   internal_bootstrap_servers: kafka:19092
-  topic: bank-transactions
-  key_column: customer_id
+  topic: card-transactions
+  key: user_id-card_id
 
 hdfs:
   root: hdfs://namenode:8020/fraudstream
 
 split:
-  train_end: "2022-12-31"
-  validation_end: "2023-12-31"
+  history_end: "2017-12-31"
+  train_end: "2018-12-31"
+  validation_end: "2019-06-30"
 
 postgres:
   host: localhost
