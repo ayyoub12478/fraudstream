@@ -9,49 +9,54 @@ from pyspark.sql import SparkSession
 HDFS = "hdfs://namenode:8020/fraudstream"
 
 
-def rate_by(column: str) -> str:
+def rate_by(column: str, min_rows: int = 0) -> str:
     return f"""
         SELECT {column}, COUNT(*) AS transactions, SUM(is_fraud) AS frauds,
-               ROUND(100 * AVG(is_fraud), 2) AS fraud_rate_pct,
-               ROUND(SUM(CASE WHEN is_fraud = 1 THEN transaction_amount ELSE 0 END), 2) AS fraud_amount
-        FROM silver GROUP BY {column} ORDER BY fraud_rate_pct DESC, {column}"""
+               ROUND(100 * AVG(is_fraud), 3) AS fraud_rate_pct,
+               ROUND(SUM(CASE WHEN is_fraud = 1 THEN amount ELSE 0 END), 2) AS fraud_amount
+        FROM silver GROUP BY {column} HAVING COUNT(*) >= {min_rows}
+        ORDER BY fraud_rate_pct DESC"""
 
 
 QUERIES = {
-    "fraud_by_merchant_category": rate_by("merchant_category"),
-    "fraud_by_country": rate_by("country"),
-    "fraud_by_payment_method": rate_by("payment_method"),
-    "fraud_by_device_type": rate_by("device_type"),
-    "fraud_by_failed_attempts": rate_by("failed_attempts"),
+    "fraud_by_channel": rate_by("channel"),
+    "fraud_by_use_chip": rate_by("use_chip"),
+    "fraud_by_card_type": rate_by("card_type"),
+    "fraud_by_card_brand": rate_by("card_brand"),
+    "fraud_by_dark_web": rate_by("card_on_dark_web"),
+    "fraud_by_mcc": rate_by("mcc", 10000),
     "fraud_by_hour": """
         SELECT hour_of_day, COUNT(*) AS transactions, SUM(is_fraud) AS frauds,
-               ROUND(100 * AVG(is_fraud), 2) AS fraud_rate_pct
+               ROUND(100 * AVG(is_fraud), 3) AS fraud_rate_pct
         FROM silver GROUP BY hour_of_day ORDER BY hour_of_day""",
     "fraud_by_month": """
         SELECT event_month, COUNT(*) AS transactions, SUM(is_fraud) AS frauds,
-               ROUND(100 * AVG(is_fraud), 2) AS fraud_rate_pct
+               ROUND(100 * AVG(is_fraud), 3) AS fraud_rate_pct
         FROM silver GROUP BY event_month ORDER BY event_month""",
-    "fraud_by_context": """
-        SELECT is_international, is_night_transaction, pin_changed_recently,
-               COUNT(*) AS transactions, SUM(is_fraud) AS frauds, ROUND(100 * AVG(is_fraud), 2) AS fraud_rate_pct
-        FROM silver GROUP BY is_international, is_night_transaction, pin_changed_recently
-        ORDER BY fraud_rate_pct DESC""",
-    "fraud_types": """
-        SELECT fraud_type, COUNT(*) AS frauds, ROUND(AVG(transaction_amount), 2) AS avg_amount,
-               ROUND(AVG(failed_attempts), 2) AS avg_failed_attempts,
-               ROUND(100 * AVG(is_international), 1) AS international_pct
-        FROM silver WHERE is_fraud = 1 GROUP BY fraud_type ORDER BY frauds DESC""",
+    "fraud_by_error": """
+        SELECT error, SUM(flag) AS transactions, SUM(flag * is_fraud) AS frauds,
+               ROUND(100 * SUM(flag * is_fraud) / SUM(flag), 3) AS fraud_rate_pct
+        FROM (SELECT is_fraud,
+                     stack(8, 'aucune erreur', 1 - has_error, 'solde insuffisant', err_insufficient_balance,
+                           'mauvais PIN', err_bad_pin, 'incident technique', err_technical_glitch,
+                           'mauvais numéro de carte', err_bad_card_number, 'mauvaise expiration', err_bad_expiration,
+                           'mauvais CVV', err_bad_cvv, 'mauvais code postal', err_bad_zipcode) AS (error, flag)
+              FROM silver)
+        GROUP BY error ORDER BY fraud_rate_pct DESC""",
     "amount_by_class": """
-        SELECT is_fraud, COUNT(*) AS transactions, ROUND(AVG(transaction_amount), 2) AS avg_amount,
-               ROUND(percentile_approx(transaction_amount, 0.5), 2) AS median_amount,
-               ROUND(percentile_approx(transaction_amount, 0.99), 2) AS p99_amount,
-               ROUND(AVG(distance_from_home_km), 1) AS avg_distance_km,
-               ROUND(AVG(time_since_last_txn_hrs), 1) AS avg_hours_since_last
+        SELECT is_fraud, COUNT(*) AS transactions, ROUND(AVG(amount), 2) AS avg_amount,
+               ROUND(percentile_approx(amount, 0.5), 2) AS median_amount,
+               ROUND(percentile_approx(amount, 0.99), 2) AS p99_amount
         FROM silver GROUP BY is_fraud ORDER BY is_fraud""",
-    "customers_with_multiple_frauds": """
-        SELECT frauds_per_customer, COUNT(*) AS customers
-        FROM (SELECT customer_id, SUM(is_fraud) AS frauds_per_customer FROM silver GROUP BY customer_id)
-        WHERE frauds_per_customer > 0 GROUP BY frauds_per_customer ORDER BY frauds_per_customer""",
+    "fraud_by_fico_band": """
+        SELECT CASE WHEN fico_score < 650 THEN '< 650' WHEN fico_score < 700 THEN '650-699'
+                    WHEN fico_score < 750 THEN '700-749' ELSE '>= 750' END AS fico_band,
+               COUNT(*) AS transactions, SUM(is_fraud) AS frauds, ROUND(100 * AVG(is_fraud), 3) AS fraud_rate_pct
+        FROM silver GROUP BY 1 ORDER BY 1""",
+    "frauds_per_card": """
+        SELECT frauds_on_card, COUNT(*) AS cards
+        FROM (SELECT user_id, card_id, SUM(is_fraud) AS frauds_on_card FROM silver GROUP BY user_id, card_id)
+        WHERE frauds_on_card > 0 GROUP BY frauds_on_card ORDER BY frauds_on_card""",
 }
 
 
@@ -76,7 +81,7 @@ def main():
     spark = SparkSession.builder.appName("fraudstream-kpis").getOrCreate()
     for name, result in run_kpis(spark, spark.read.parquet(args.input), args.output).items():
         print(f"\n=== {name} ===")
-        result.show(24, truncate=False)
+        result.show(30, truncate=False)
     spark.stop()
 
 

@@ -22,7 +22,7 @@ def model_rows(report):
                      result["at_best"]["recall"], result["at_best"]["f1"], result["train_seconds"]))
     for entry in report["tuning"]:
         rows.append(("réglage", report["comparison"][report["chosen"]]["name"], json.dumps(entry["params"]),
-                     entry["pr_auc"], entry["roc_auc"], entry["threshold"], None, None, entry["f1"],
+                     entry["pr_auc"], entry["roc_auc"], entry["threshold"], entry["precision"], entry["recall"], entry["f1"],
                      entry["train_seconds"]))
     test = report["test"]["at_threshold"]
     rows.append(("test", report["comparison"][report["chosen"]]["name"], "modèle retenu", report["test"]["pr_auc"],

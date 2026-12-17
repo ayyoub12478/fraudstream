@@ -1,4 +1,4 @@
-# Spark 3.5.1 en mode standalone : un master et deux workers de 1 cœur et 1 Go.
+# Spark 3.5.1 en mode standalone : un master et deux workers de 1 cœur et 2 Go.
 x-spark-worker: &spark-worker
   image: fraudstream/spark:3.5.1
   pull_policy: never
@@ -6,7 +6,7 @@ x-spark-worker: &spark-worker
     - spark-master
   environment:
     SPARK_WORKER_CORES: "1"
-    SPARK_WORKER_MEMORY: 1g
+    SPARK_WORKER_MEMORY: 2g
   volumes:
     - ../..:/opt/fraudstream:ro
 

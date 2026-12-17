@@ -9,9 +9,9 @@ Push-Location (Join-Path $root "infra")
 try {
     docker compose up -d --build postgres dashboard
     docker compose exec -T spark-master sh -c "$submit $packages --py-files /opt/fraudstream/batch/kpis.py /opt/fraudstream/batch/export_to_postgres.py"
-    docker compose exec -d spark-master sh -c "$submit $packages --py-files /opt/fraudstream/ingestion/kafka_to_hdfs.py /opt/fraudstream/streaming/score_stream.py > /tmp/score_stream.log 2>&1"
+    docker compose exec -d spark-master sh -c "$submit $packages --py-files /opt/fraudstream/ingestion/kafka_to_hdfs.py,/opt/fraudstream/batch/silver.py,/opt/fraudstream/ml/features.py /opt/fraudstream/streaming/score_stream.py > /tmp/score_stream.log 2>&1"
     Write-Host "Notation en temps réel démarrée. Rejouer des transactions avec :"
-    Write-Host "  python ingestion/producer.py --start 2024-12-01 --rate 200"
+    Write-Host "  python ingestion/producer.py --start 2019-12-01 --rate 200"
     Write-Host "Tableau de bord : http://localhost:8501"
 }
 finally {

@@ -12,7 +12,7 @@ def scored(model, df):
     """Probabilité de fraude p, étiquette y et colonnes utiles à l'analyse des erreurs."""
     return model.transform(df).select(F.col(LABEL).cast("double").alias("y"),
                                       vector_to_array("probability")[1].alias("p"),
-                                      "fraud_type", "merchant_category")
+                                      "channel", "use_chip")
 
 
 def score_bins(scores_df):

@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "infra" / "docker-compose.yml")]
 SPARK_UI = f"http://localhost:{os.environ.get('SPARK_UI_PORT', '8080')}"
-TOPIC = "bank-transactions"
+TOPIC = "card-transactions"
 SERVICES = ["kafka", "namenode", "datanode-1", "datanode-2", "spark-master", "spark-worker-1", "spark-worker-2"]
 
 
