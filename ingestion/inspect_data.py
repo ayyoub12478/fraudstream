@@ -1,9 +1,8 @@
-"""Inventaire et contrôle qualité du jeu de données de transactions bancaires.
+"""Inventaire et contrôle qualité des transactions par carte bancaire (IBM).
 
 Produit output/reports/inventory.json et affiche un résumé dans le terminal.
-Usage : python ingestion/inspect_data.py [--csv data/raw/bank_fraud.csv]
+Usage : python ingestion/inspect_data.py
 """
-import argparse
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -12,25 +11,11 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from producer import load_events
+
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_COLUMNS = [
-    "transaction_id", "customer_id", "transaction_date", "transaction_time", "hour_of_day", "is_weekend",
-    "is_night_transaction", "country", "city", "merchant_category", "payment_method", "device_type",
-    "customer_age", "credit_score", "account_age_years", "account_balance", "transaction_amount",
-    "num_prev_transactions", "transaction_freq_monthly", "distance_from_home_km", "time_since_last_txn_hrs",
-    "is_international", "failed_attempts", "pin_changed_recently", "is_fraud", "fraud_type",
-]
-CATEGORICAL = ["country", "city", "merchant_category", "payment_method", "device_type"]
-NUMERIC = ["customer_age", "credit_score", "account_age_years", "account_balance", "transaction_amount",
-           "num_prev_transactions", "transaction_freq_monthly", "distance_from_home_km", "time_since_last_txn_hrs",
-           "failed_attempts"]
-CITY_COUNTRY = {
-    "New York": "USA", "Los Angeles": "USA", "London": "UK", "Manchester": "UK", "Toronto": "Canada",
-    "Vancouver": "Canada", "Paris": "France", "Lyon": "France", "Berlin": "Germany", "Munich": "Germany",
-    "Mumbai": "India", "Delhi": "India", "Tokyo": "Japan", "Osaka": "Japan", "Sydney": "Australia",
-    "Melbourne": "Australia", "São Paulo": "Brazil", "Rio": "Brazil", "Mexico City": "Mexico",
-    "Guadalajara": "Mexico",
-}
+ERRORS = ["Insufficient Balance", "Bad PIN", "Technical Glitch", "Bad Card Number", "Bad Expiration", "Bad CVV",
+          "Bad Zipcode"]
 
 
 def load_settings():
@@ -45,87 +30,81 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def rate(df: pd.DataFrame, column: str) -> dict:
+def rate(df, column, top=None):
     grouped = df.groupby(column)["is_fraud"].agg(["count", "sum", "mean"]).sort_values("mean", ascending=False)
-    return {str(k): {"rows": int(r["count"]), "fraud": int(r["sum"]), "fraud_rate_pct": round(100 * r["mean"], 2)}
+    if top:
+        grouped = grouped[grouped["count"] >= 5000].head(top)
+    return {str(k): {"rows": int(r["count"]), "fraud": int(r["sum"]), "fraud_rate_pct": round(100 * r["mean"], 3)}
             for k, r in grouped.iterrows()}
 
 
-def inventory(df: pd.DataFrame, split: dict) -> dict:
-    ts = pd.to_datetime(df["transaction_date"] + " " + df["transaction_time"], errors="coerce")
-    hour = ts.dt.hour
-    known_city = df["city"].map(CITY_COUNTRY)
-    report = {
+def inventory(df, users, split):
+    users = users.assign(user_id=range(len(users)))[["user_id", "State"]]
+    df = df.merge(users, on="user_id", how="left")
+    online = df["merchant_city"] == "ONLINE"
+    foreign = df["merchant_state"].str.len() > 2
+    df["channel"] = "magasin, état du client"
+    df.loc[online, "channel"] = "en ligne"
+    df.loc[~online & (df["merchant_state"] != df["State"]), "channel"] = "magasin, autre état"
+    df.loc[foreign, "channel"] = "magasin, étranger"
+    for error in ERRORS:
+        df[error] = df["errors"].fillna("").str.contains(error, regex=False).astype(int)
+    day = df["event_time"].dt.normalize()
+    sets = {
+        "history": day <= split["history_end"],
+        "train": (day > split["history_end"]) & (day <= split["train_end"]),
+        "validation": (day > split["train_end"]) & (day <= split["validation_end"]),
+        "test": day > split["validation_end"],
+    }
+    return {
         "rows": len(df),
-        "columns": list(df.columns),
-        "schema_ok": list(df.columns) == EXPECTED_COLUMNS,
-        "missing_values": {c: int(n) for c, n in df.isna().sum().items() if n},
+        "users": int(df["user_id"].nunique()),
+        "cards": int(df.groupby(["user_id", "card_id"]).ngroups),
+        "period": {"start": str(df["event_time"].min()), "end": str(df["event_time"].max())},
+        "missing_values": {c: int(n) for c, n in df[["merchant_state", "zip", "errors"]].isna().sum().items()},
         "duplicate_transaction_id": int(df["transaction_id"].duplicated().sum()),
-        "customers": int(df["customer_id"].nunique()),
-        "transactions_per_customer": {"mean": round(df["customer_id"].value_counts().mean(), 2),
-                                      "max": int(df["customer_id"].value_counts().max())},
-        "period": {"start": str(ts.min()), "end": str(ts.max()), "unparsable_timestamps": int(ts.isna().sum()),
-                   "by_year": {str(y): int(n) for y, n in ts.dt.year.value_counts().sort_index().items()}},
         "label": {"fraud": int(df["is_fraud"].sum()), "legit": int((df["is_fraud"] == 0).sum()),
-                  "fraud_rate_pct": round(100 * df["is_fraud"].mean(), 2)},
-        "fraud_type": {str(k): int(v) for k, v in df["fraud_type"].value_counts().items()},
-        "fraud_type_only_on_fraud": bool(((df["fraud_type"].notna()) == (df["is_fraud"] == 1)).all()),
-        "consistency": {
-            "hour_of_day_mismatch": int((hour != df["hour_of_day"]).sum()),
-            "night_flag_mismatch": int((((hour >= 22) | (hour <= 6)).astype(int) != df["is_night_transaction"]).sum()),
-            "weekend_flag_mismatch": int(((ts.dt.day_of_week >= 5).astype(int) != df["is_weekend"]).sum()),
-            "city_outside_country": int((known_city.notna() & (known_city != df["country"])).sum()),
-            "negative_amount": int((df["transaction_amount"] <= 0).sum()),
-        },
-        "categorical": {c: {"distinct": int(df[c].nunique()), "fraud_rate": rate(df, c)} for c in CATEGORICAL},
-        "numeric": {c: {k: round(float(v), 2) for k, v in df[c].describe().items() if k != "count"} for c in NUMERIC},
-        "binary_signals": {c: rate(df, c) for c in ["is_night_transaction", "is_international",
-                                                    "pin_changed_recently", "failed_attempts", "is_weekend"]},
+                  "fraud_rate_pct": round(100 * df["is_fraud"].mean(), 3)},
+        "refunds": int((df["amount"] < 0).sum()),
+        "amount": {k: round(float(v), 2) for k, v in df["amount"].describe().items() if k != "count"},
+        "by_channel": rate(df, "channel"),
+        "by_use_chip": rate(df, "use_chip"),
+        "by_error": {e: {"rows": int(df[e].sum()), "fraud_rate_pct": round(100 * df.loc[df[e] == 1, "is_fraud"].mean(), 3)}
+                     for e in ERRORS},
+        "top_mcc": rate(df, "mcc", top=8),
+        "split": {name: {"rows": int(mask.sum()), "fraud": int(df.loc[mask, "is_fraud"].sum()),
+                         "fraud_rate_pct": round(100 * df.loc[mask, "is_fraud"].mean(), 3)}
+                  for name, mask in sets.items()},
     }
-    day = ts.dt.normalize()
-    train = day <= split["train_end"]
-    valid = (day > split["train_end"]) & (day <= split["validation_end"])
-    test = day > split["validation_end"]
-    report["temporal_split"] = {
-        name: {"rows": int(mask.sum()), "fraud": int(df.loc[mask, "is_fraud"].sum()),
-               "fraud_rate_pct": round(100 * df.loc[mask, "is_fraud"].mean(), 2)}
-        for name, mask in (("train", train), ("validation", valid), ("test", test))
-    }
-    return report
 
 
 def main():
     settings = load_settings()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", default=str(ROOT / settings["dataset"]["file"]))
-    args = parser.parse_args()
-
-    path = Path(args.csv)
-    df = pd.read_csv(path)
+    data = settings["dataset"]
+    path = ROOT / data["transactions"]
+    df = load_events(path)
+    users = pd.read_csv(ROOT / data["users"])
     report = {"generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "source": {"file": path.name, "bytes": path.stat().st_size, "sha256": sha256(path),
-                         "url": settings["dataset"]["source"], "license": settings["dataset"]["license"]}}
-    report.update(inventory(df, settings["split"]))
+                         "url": data["source"], "license": data["license"],
+                         "users_file_rows": len(users), "cards_file_rows": len(pd.read_csv(ROOT / data["cards"]))}}
+    report.update(inventory(df, users, settings["split"]))
 
     out = ROOT / "output" / "reports" / "inventory.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    c = report["consistency"]
-    print(f"Fichier            : {path.name} ({report['source']['bytes'] / 1e6:.1f} Mo)")
-    print(f"SHA-256            : {report['source']['sha256']}")
-    print(f"Lignes / colonnes  : {report['rows']:,} / {len(report['columns'])} (schéma attendu : {report['schema_ok']})")
-    print(f"Période            : {report['period']['start']} -> {report['period']['end']}")
-    print(f"Clients distincts  : {report['customers']:,}")
-    print(f"Fraudes            : {report['label']['fraud']:,} ({report['label']['fraud_rate_pct']} %)")
-    print(f"Valeurs manquantes : {report['missing_values'] or 'aucune'}")
-    print(f"Doublons d'id      : {report['duplicate_transaction_id']}")
-    print(f"fraud_type renseigné uniquement pour les fraudes : {report['fraud_type_only_on_fraud']}")
-    print(f"Incohérences       : heure={c['hour_of_day_mismatch']}, nuit={c['night_flag_mismatch']}, "
-          f"week-end={c['weekend_flag_mismatch']}, ville hors du pays={c['city_outside_country']:,}")
+    print(f"Fichier              : {path.name} ({report['source']['bytes'] / 1e6:.0f} Mo), SHA-256 {report['source']['sha256'][:16]}…")
+    print(f"Transactions         : {report['rows']:,} de {report['period']['start'][:10]} à {report['period']['end'][:10]}")
+    print(f"Clients / cartes     : {report['users']:,} / {report['cards']:,}")
+    print(f"Fraudes              : {report['label']['fraud']:,} ({report['label']['fraud_rate_pct']} %)")
+    print(f"Doublons d'id        : {report['duplicate_transaction_id']} ; remboursements (montant < 0) : {report['refunds']:,}")
+    print("Taux de fraude par canal :")
+    for name, s in report["by_channel"].items():
+        print(f"  {name:<26} {s['rows']:>10,} transactions  {s['fraud']:>6,} fraudes  {s['fraud_rate_pct']:>7} %")
     print("Découpage temporel :")
-    for name, s in report["temporal_split"].items():
-        print(f"  {name:<10} {s['rows']:>8,} transactions, {s['fraud']:>6,} fraudes ({s['fraud_rate_pct']} %)")
+    for name, s in report["split"].items():
+        print(f"  {name:<11} {s['rows']:>10,} transactions  {s['fraud']:>6,} fraudes  ({s['fraud_rate_pct']} %)")
     print(f"Rapport écrit dans {out.relative_to(ROOT)}")
 
 
